@@ -10,6 +10,18 @@
   font-weight: 700;
   font-display: swap;
 }
+@font-face {
+  font-family: 'Song Myung';
+  src: url('ui/SongMyung.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Black Han Sans';
+  src: url('ui/BlackHanSans.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
 :root {
   color-scheme: dark;
   --bg: #0e1011;

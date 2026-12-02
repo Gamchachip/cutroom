@@ -17,13 +17,7 @@
       source: media.find((m) => m.id === c.assetId)?.alias,
       settings: project.clips[i].chatShot ?? null,
     }));
-    return { media, clips, project: state.project, aspect: state.aspect, reference: state.reference };
-  }
-  function walk(list, callback) {
-    for (const layer of list) {
-      callback(layer);
-      if (layer.type === 'group') walk(layer.layers, callback);
-    }
+    return { media, clips, fonts: state.fonts ?? [], project: state.project, aspect: state.aspect, reference: state.reference };
   }
   // Change all template-local times together, including nested groups with their own clock.
   function retime(layers, oldSpan, newSpan) {
@@ -42,6 +36,7 @@
         layer.keys[prop] = [...unique.values()];
       }
       if (layer.reveal) layer.reveal = local(layer.reveal);
+      if (layer.wordStep) layer.wordStep = Math.max(1, local(layer.wordStep));
       if (layer.highlights)
         layer.highlights.forEach((h) => {
           h.at = local(h.at);
@@ -49,7 +44,7 @@
       if (layer.layers) retime(layer.layers, oldOut - oldIn, span);
     }
   }
-  function shotFrom(spec, materials, clipId) {
+  function shotFrom(spec, materials, clipId, fontNames) {
     const media = (alias) => {
       const m = materials.find((a) => a.alias === alias);
       requireValue(m, '소재 ID를 확인하세요: ' + alias);
@@ -69,7 +64,7 @@
       '연출·제목·색상 설정을 확인하세요.',
     );
     requireValue(
-      ['none', 'wave', 'bands', 'rgb'].includes(spec.distortion) &&
+      ['none', 'wave', 'bands', 'rgb', 'slices'].includes(spec.distortion) &&
         Number.isInteger(spec.distortionFrames) &&
         spec.distortionFrames >= 0 &&
         spec.distortionFrames <= frames,
@@ -88,7 +83,8 @@
       chatShot: structuredClone(spec),
     };
     const panels = spec.panelSources.map((alias) => media(alias).id);
-    const input = spec.layout === 'panels' && panels.length ? panels : [source.id];
+    const input = spec.layout === 'assembly' ? [source.id, ...panels]
+      : spec.layout === 'panels' && panels.length ? panels : [source.id];
     const scene =
       spec.layout === 'clean'
         ? { version: 1, name: '컷', fps: 30, startFrame: 0, frames, layers: [] }
@@ -148,14 +144,21 @@
         i = scene.layers.findIndex((l) => l.type === 'text');
       scene.layers.splice(i < 0 ? scene.layers.length : i, 0, pulse);
     }
-    const extra = JSON.parse(spec.extraLayersJson || '[]');
+    const legacy = JSON.parse(spec.extraLayersJson || '[]');
+    requireValue(!(spec.layers && legacy.length), 'layers와 extraLayersJson 중 하나로 레이어를 전달하세요.');
+    const extra = spec.layers ?? legacy;
     requireValue(Array.isArray(extra), '추가 레이어는 배열이어야 합니다.');
-    walk(extra, (l) => {
-      if (l.type === 'media') l.assetId = media(l.assetId).id;
-    });
-    scene.layers.push(...extra);
+    function resolveLayers(list, parentFrames) {
+      return list.map((item) => {
+        const l = item.type === 'object' ? CutSceneTemplates.placeObject(item, parentFrames) : { ...item };
+        if (l.type === 'media') l.assetId = media(l.assetId).id;
+        if (l.type === 'group') l.layers = resolveLayers(l.layers, (l.out ?? parentFrames) - (l.in ?? 0));
+        return l;
+      });
+    }
+    scene.layers.push(...resolveLayers(extra, frames));
     if (!scene.layers.length) return { clip, effect: null };
-    CutScene.validate(scene, new Set(materials.map((m) => m.id)));
+    CutScene.validate(scene, new Set(materials.map((m) => m.id)), fontNames);
     return {
       clip,
       effect: {
@@ -186,10 +189,11 @@
     const revise = reply.action === 'revise',
       changes = new Map(),
       built = [];
+    const fontNames = new Set((project.sceneFonts ?? []).map(font => font.name));
     for (const s of reply.shots) {
       const target = revise ? brief.clips.find((c) => c.alias === s.target) : null;
       requireValue(!revise || (target && !changes.has(target.id)), '수정할 컷 ID가 없거나 중복됐습니다.');
-      const shot = shotFrom(s, brief.media, target?.id ?? uid());
+      const shot = shotFrom(s, brief.media, target?.id ?? uid(), fontNames);
       built.push(shot);
       changes.set(shot.clip.id, shot);
     }

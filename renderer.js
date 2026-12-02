@@ -13,6 +13,8 @@
     typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('ko', { granularity: 'grapheme' }) : null;
   const clamp = (n, low = 0, high = 1) => Math.min(high, Math.max(low, n));
   const number = (n, fallback) => (Number.isFinite(n) ? n : fallback);
+  // Project time is stored in seconds; sums of exact frame durations can differ by a few ulps.
+  const beforeCut = (t, boundary) => t < boundary - 1e-9;
   const mix = (a, b, p) => a + (b - a) * p;
   const smooth = (n) => {
     const p = clamp(n);
@@ -87,7 +89,7 @@
     for (let index = 0; index < clips.length; index++) {
       const clip = clips[index];
       const duration = Math.max(0, number(clip.duration, 0));
-      if (duration && time < start + duration) return { index, clip, start, end: start + duration };
+      if (duration && beforeCut(time, start + duration)) return { index, clip, start, end: start + duration };
       start += duration;
     }
     return null;
@@ -867,7 +869,7 @@
     const duration = clips.reduce((sum, clip) => sum + Math.max(0, number(clip.duration, 0)), 0);
     const end = (project.audio || []).reduce((last, c) => Math.max(last, c.start + c.duration), duration);
     const t = clamp(number(time, 0), 0, Math.max(0, CutScene.horizon(project,end) - 0.000001));
-    const active = (project.effects || []).filter((e) => e.start <= t && t < e.end);
+    const active = (project.effects || []).filter((e) => !beforeCut(t, e.start) && beforeCut(t, e.end));
     if (active.some((e) => e.type === 'caption' && trailerPresets.has(e.preset)) && document.fonts) {
       trailerFontReady ??= document.fonts.load('700 16px "Galmuri Trailer"', '가').catch(() => []);
       await trailerFontReady;
@@ -903,7 +905,7 @@
           : null,
         split ? read(split.assetId, number(split.sourceStart, 0) + t - split.start) : null,
         useBlend && next ? read(next.assetId, number(next.sourceStart, 0) - (current.end - t)) : null,
-        ...scenes.map(e => CutSceneRender.prepare(e,t,read)),
+        ...scenes.map(e => CutSceneRender.prepare(e, t, read, canvas, project.sceneFonts)),
       ]);
     } catch (error) {
       if (request !== state.request) return false;

@@ -32,7 +32,7 @@
               Math.abs(pixels[p] - last[p]) +
               Math.abs(pixels[p + 1] - last[p + 1]) +
               Math.abs(pixels[p + 2] - last[p + 2]);
-          differences.push({ t, delta });
+          differences.push({ t, delta, local: CutReferenceMotion.localChange(last,pixels,24,14) });
         }
         last = pixels;
       }
@@ -54,6 +54,15 @@
           label: 'REFERENCE close sampling, timestamps in seconds',
           image: await ai().referenceSheet(Math.max(0, t - 0.75), Math.min(d, t + 0.75), 10),
         });
+      const detail = differences.reduce((best, item) => !best || item.local.score > best.local.score ? item : best, null);
+      if (detail && detail.local.score > 8) {
+        const start = Math.max(0, detail.t - Math.min(2, d/count)), end = Math.min(d, detail.t + .1);
+        const motion = await ai().referenceMotion(start,end,{fps:Math.min(30,12/(end-start)), regions:[detail.local.region]});
+        for (const sheet of motion.sheets) images.push({
+          label:'REFERENCE local motion crop '+JSON.stringify(detail.local.region)+' (normalized x,y,w,h), seconds',
+          image:sheet.image,
+        });
+      }
     }
 
     const keys = [];

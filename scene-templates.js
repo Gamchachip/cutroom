@@ -7,10 +7,39 @@
     typography: '이중 타이포',
     logo: '로고 공개',
     wave: '물결 엔딩',
+    assembly: '오브젝트 순차 배치',
   };
   const black = { id: 'matte', type: 'rect', color: '#0c1017' };
   const accent = '#e64173';
   const paneColors = ['#5a304e', '#244e66', '#5c493e', '#35485a'];
+  // Expand a chat placement into ordinary editable media keyframes. All coordinates are
+  // local to the parent; the input x/y identify the final resting position.
+  function placeObject(spec, parentFrames) {
+    const { motion, duration = 10, impact = Math.max(1, Math.floor(duration * .55)),
+      peak = Math.max(impact + 1, Math.floor(duration * .8)), travel = .38,
+      rebound = motion === 'unfold' ? .1 : .035, approach = motion === 'drop' ? 'linear' : 'out', ...layer } = spec;
+    const span = (layer.out ?? parentFrames) - (layer.in ?? 0);
+    if (!['drop','rise','unfold'].includes(motion) || !Number.isInteger(duration) ||
+        !Number.isInteger(impact) || !Number.isInteger(peak) || !(0 < impact && impact < peak && peak < duration && duration < span))
+      throw new Error('오브젝트 동작과 프레임 범위를 확인하세요 (0 < impact < peak < duration < 레이어 길이).');
+    if (!Number.isFinite(travel) || travel < 0 || travel > 4 || !Number.isFinite(rebound) || rebound < 0 || rebound > 1)
+      throw new Error('오브젝트 이동 거리와 반동 크기를 확인하세요.');
+    const unfolding = motion === 'unfold';
+    const prop = unfolding ? 'scaleY' : 'y';
+    if (layer.keys?.[prop]) throw new Error('배치 동작과 같은 속성에 중복 키프레임이 있습니다.');
+    const rest = unfolding ? 1 : (layer.y ?? .5);
+    const sign = motion === 'rise' ? -1 : 1;
+    const initial = unfolding ? (layer.scaleY ?? .06) : rest - sign * travel;
+    const frames = [
+      { f: impact, v: rest, ease: approach },
+      { f: peak, v: unfolding ? rest + rebound : rest - Math.abs(rebound), ease: 'out' },
+      { f: duration, v: rest, ease: 'linear' },
+    ];
+    const result = { fit: 'contain', ...layer, type:'media', [prop]: initial,
+      keys: { ...layer.keys, [prop]: frames } };
+    if (unfolding) result.pivotY = layer.pivotY ?? 1;
+    return result;
+  }
   function template(kind, mediaIds = [], startFrame = 0) {
     if (!Object.hasOwn(names, kind)) throw new Error('알 수 없는 장면 템플릿입니다.');
     const image = (id, i, layout = {}) => {
@@ -31,6 +60,17 @@
     const key = (f, v, ease = 'out') => ({ f, v, ease });
     let layers;
     switch (kind) {
+      case 'assembly': {
+        layers = [image('stage', 0)];
+        const props = mediaIds.slice(1, 9);
+        props.forEach((assetId, i) => {
+          layers.push(placeObject({ id: 'object-' + (i + 1), assetId,
+            motion: ['drop','rise','unfold'][i % 3], in: 4 + i * 4, duration: 10,
+            x: (i + 1) / (props.length + 1), y: .61, w: Math.min(.24,.9 / props.length), h:.32 }, 90));
+        });
+        layers.push(title('heading', '파일을 배치하라', { y:.22, font:'Black Han Sans', weight:400, skewX:-11, wordStep:4 }));
+        break;
+      }
       case 'reveal':
         layers = [
           black,
@@ -166,5 +206,5 @@
     }
     return structuredClone({ version: 1, name: names[kind], fps: 30, startFrame, frames: 90, layers });
   }
-  window.CutSceneTemplates = Object.freeze({ names, template });
+  window.CutSceneTemplates = Object.freeze({ names, template, placeObject });
 })();

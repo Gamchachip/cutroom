@@ -85,7 +85,7 @@ def run(args):
         references = sources([args.reference] if args.reference else None, ROOT / "references", {".mp4",".mov",".webm",".m4v"})
         if len(references) > 1:
             raise ValueError("Multiple reference videos found. Choose one with --reference.")
-    if not files and not args.project and not references:
+    if not files and not args.project and not references and not args.font:
         raise ValueError("Add source footage to media/, pass --media, or open a --project.")
     directory.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=directory.parent) as temporary, sync_playwright() as pw:
@@ -106,6 +106,9 @@ def run(args):
                     raise ValueError(page.locator("#toast").inner_text())
             if files:
                 attach(page, files, "await CutProject.importMedia(f);")
+            for name, path in args.font or []:
+                file = Path(path).resolve(strict=True)
+                attach(page, [str(file)], f"await CUTROOM_AI.importFont({json.dumps(name)},f[0]);")
             if references:
                 attach(page, references, "await CUTROOM_AI.openReference(f[0]);")
             if args.command == "inspect":
@@ -115,7 +118,16 @@ def run(args):
                     if not references:
                         raise ValueError("--range requires a reference.")
                     write_image(page.evaluate("([a,b])=>CUTROOM_AI.referenceSheet(a,b,16)", args.range), work / "detail.jpg")
+                    if args.motion_fps is not None or args.region or args.track:
+                        options = {"fps": args.motion_fps if args.motion_fps is not None else 30,
+                                   "regions": args.region or [[0, 0, 1, 1]], "tracks": args.track or []}
+                        motion = page.evaluate("([a,b,o])=>CUTROOM_AI.referenceMotion(a,b,o)", [*args.range, options])
+                        for sheet in motion.pop("sheets"):
+                            write_image(sheet["image"], work / f"region-{sheet['region']:02d}-{sheet['page']:02d}.jpg")
+                        (work / "motion.json").write_text(json.dumps(motion, ensure_ascii=False, indent=2), encoding="utf8")
                 else:
+                    if args.motion_fps is not None or args.region or args.track:
+                        raise ValueError("--motion-fps, --region and --track require --range.")
                     sheets = page.evaluate("sampleProjectFrames(CutProject.context())")
                     for i, sheet in enumerate(sheets):
                         kind = "reference" if sheet["label"].startswith("REFERENCE") else "game"
@@ -136,10 +148,17 @@ def main():
         sub = commands.add_parser(command)
         sub.add_argument("--media", type=Path, nargs="+", help="Game footage, in stable M1, M2 order")
         sub.add_argument("--project", type=Path, help="Existing editable .cutroom file")
+        sub.add_argument("--font", nargs=2, action="append", metavar=("NAME", "FILE"),
+                         help="Embed a WOFF2, TTF or OTF under a layer fontAsset name (repeatable)")
         sub.add_argument("--out", type=Path, required=True, help="New output directory")
         if command == "inspect":
             sub.add_argument("--reference", type=Path)
             sub.add_argument("--range", type=float, nargs=2, metavar=("START","END"))
+            sub.add_argument("--motion-fps", type=float, help="Sample the selected half-open interval at this rate")
+            sub.add_argument("--region", type=float, nargs=4, action="append", metavar=("X","Y","W","H"),
+                             help="Contact sheet for this normalized crop (repeat for independent objects)")
+            sub.add_argument("--track", type=float, nargs=4, action="append", metavar=("X","Y","W","H"),
+                             help="Track a distinct patch visible in the last sample, within a vertical corridor")
         else:
             sub.add_argument("--plan", type=Path, required=True)
             sub.add_argument("--height", type=int, choices=[540,720,1080], default=1080)

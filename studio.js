@@ -110,6 +110,7 @@
   });
   const assets = new Map();
   const originals = new WeakMap();
+  const fontFiles = new Map();
   let inspector = 'home',
     showEmpty = false,
     showGuides = false,
@@ -2029,11 +2030,13 @@
               const tx = db.transaction(['project', 'media'], 'readwrite');
               tx.objectStore('project').put(next, 'active');
               for (const id of unused) tx.objectStore('media').delete(id);
+              for (const id of fontFiles.keys()) tx.objectStore('media').delete(id);
               tx.oncomplete = resolve;
               tx.onerror = tx.onabort = () => reject(tx.error);
             });
           }
           project = next;
+          activateProjectFonts([]);
           itemClipboard = styleClipboard = null;
           history = [];
           future = [];
@@ -2291,10 +2294,40 @@
       toggleDuck: setDucking,
     });
   }
+  function activateProjectFonts(fonts) {
+    fontFiles.clear();
+    for (const staged of fonts) {
+      CutSceneFonts.install(staged);
+      fontFiles.set(staged.meta.id, staged.blob);
+    }
+    CutSceneFonts.retain(new Set(fontFiles.keys()));
+  }
+  async function importSceneFont(name, file) {
+    if (busy || exporting) throw new Error('편집기가 작업 중입니다.');
+    stop();
+    busy = true;
+    try {
+      const staged = await CutSceneFonts.stage(name, file);
+      const current = project.sceneFonts ?? [];
+      if (current.some(font => font.name === name && font.id === staged.meta.id)) return;
+      const next = [...current.filter(font => font.name !== name), staged.meta];
+      CutSceneFonts.validate(next);
+      if (db) await dbWrite('media', staged.meta.id, file);
+      remember();
+      CutSceneFonts.install(staged);
+      fontFiles.set(staged.meta.id, file);
+      project.sceneFonts = next;
+      await save();
+    } finally {
+      busy = false;
+      drawUI();
+    }
+  }
   async function saveArchive() {
     if (busy || exporting) return;
     const snapshot = structuredClone(project);
     const sources = new Map(snapshot.media.map((m) => [m.id, originals.get(assets.get(m.id))]));
+    for (const font of snapshot.sceneFonts ?? []) sources.set(font.id, fontFiles.get(font.id));
     try {
       const blob = await CutArchive.pack(snapshot, (id) => sources.get(id) || (db && dbGet('media', id)));
       download(blob, snapshot.name + '.cutroom');
@@ -2313,7 +2346,7 @@
     const staged = new Map();
     try {
       const source = typeof file === 'function' ? await file() : file;
-      const { project: saved, files } = await CutArchive.unpack(source);
+      const { project: saved, files, fonts } = await CutArchive.unpack(source);
       const next = {
         ...blankProject(),
         ...saved,
@@ -2322,8 +2355,9 @@
       TrailerKit.migrateCaptions(next);
       for (const m of next.media) staged.set(m.id, await readSource(m, files.get(m.id)));
       const visualIds = new Set([...staged].filter(([, asset]) => asset.width > 0).map(([id]) => id));
+      const fontNames = new Set((next.sceneFonts ?? []).map(font => font.name));
       for (const effect of next.effects) {
-        if (effect.type === 'scene') CutScene.validate(effect.scene, visualIds);
+        if (effect.type === 'scene') CutScene.validate(effect.scene, visualIds, fontNames);
       }
       for (const [clips, isAudio] of [
         [next.clips, false],
@@ -2354,6 +2388,7 @@
       for (const [id, a] of staged) assets.set(id, a);
       staged.clear();
       project = next;
+      activateProjectFonts(fonts);
       itemClipboard = styleClipboard = null;
       history = [];
       future = [];
@@ -2879,7 +2914,12 @@
       }
       const stored = db ? await dbGet('project', 'active') : null;
       if (stored?.version === 1) {
+        CutSceneFonts.validate(stored.sceneFonts);
+        const fonts = [];
+        for (const font of new Map((stored.sceneFonts ?? []).map(f => [f.id, f])).values())
+          fonts.push(await CutSceneFonts.stage(font.name, await dbGet('media', font.id), font));
         for (const m of stored.media) await loadMedia(m, m.demo ? null : await dbGet('media', m.id));
+        activateProjectFonts(fonts);
         project = {
           ...blankProject(),
           ...stored,
@@ -2900,6 +2940,7 @@
     }
   }
   CutSceneEditor.install({
+    importFont: importSceneFont,
     snapshot: () => ({ project, assets, at, busy:busy || exporting }),
     write(effect) {
       commit(() => {

@@ -20,6 +20,7 @@
     });
     return {
       version: 1,
+      fonts: (project.sceneFonts ?? []).map(font => font.name),
       clips,
       reference: reference ? { ...reference.info } : null,
       project: project.name,
@@ -60,12 +61,12 @@
   }
   function validate(input) {
     const scene = structuredClone(input);
+    const context = sourceContext();
     const ids = new Set(
-      sourceContext()
-        .media.filter((m) => m.kind !== 'audio')
+      context.media.filter((m) => m.kind !== 'audio')
         .map((m) => m.id),
     );
-    return CutScene.validate(scene, ids);
+    return CutScene.validate(scene, ids, new Set(context.fonts));
   }
   function effectFor(scene, id) {
     const trim = scene.trimIn ?? 0,
@@ -130,6 +131,8 @@
         'await referenceFrame(seconds) → 참고 전용으로 연 영상의 JPEG. 참고 영상은 타임라인과 프로젝트에 추가되지 않습니다.',
       referenceSheet:
         'await referenceSheet(startSeconds,endSeconds,count=12) → 실제 원본 시각이 표시된 연속 프레임 JPEG. 전체를 먼저 살펴보고 장면 변화 구간을 좁혀 다시 샘플링하세요.',
+      referenceMotion: 'await referenceMotion(start,end,{fps,regions,tracks}) → 영역별 연속 프레임과 마지막 샘플의 무늬에 상대적인 dx,dy. [x,y,w,h]는 0~1. 벽과 소품을 각각 추적하며 모호한 매치는 null.',
+      placeObject: 'placeObject({id,assetId,motion:"drop"|"rise"|"unfold",x,y,in,duration,travel,rebound,impact,peak,pivotY},parentFrames) → 편집 가능한 미디어 레이어. x,y는 착지 지점.',
       mediaFrame: 'await mediaFrame(assetId, seconds) → 프로젝트 소재의 JPEG data URL',
       preview:
         'await preview(scene, localFrame, existingSceneId?) → 기존 타임라인과 합성한 JPEG data URL. 프로젝트를 수정하지 않음.',
@@ -144,12 +147,12 @@
       coords:
         'x,y는 부모 기준 중앙점(기본 .5,.5), w,h는 상대 크기(기본 1), rotation은 도. mask는 부모 좌표의 [[x,y],...]로 내용과 독립. 그룹은 자식 전체를 변환. blur는 화면 높이 비율, saturation=0은 흑백.',
       animation:
-        'keys:{x:[{f:0,v:0},{f:12,v:.5,ease:"out"}]}. f는 레이어 로컬 정수 프레임. ease는 해당 키로 가는 구간의 linear/hold/out. 마지막 값 유지.',
+        'keys:{x:[{f:0,v:0},{f:12,v:.5,ease:"spring"}]}. 로컬 프레임, linear/hold/out/in/spring. scaleY·pivotY로 펼침의 기준점을 조절. wipe는 공개 시작 가장자리 left/right/up/down, keys.progress는 0~1.',
       media:
         'assetId는 context의 시각 소재 ID. fit=cover|contain, sourceSeconds, freeze, zoom, focusX/Y. 원본 끝에서는 마지막 프레임 유지. PNG 알파 지원.',
-      text: '줄바꿈은 개행. size는 레이어 높이 비율. align=left|center|right. font=serif|sans-serif|monospace, weight=400|700|900. color/stroke는 #RRGGBB 또는 #RRGGBBAA. reveal은 표시 완료 프레임. 개별 글자 타이밍은 reveal을 생략하고 keys.visible(0~1) 사용. highlights:[{from,to,at,color}], 문자 인덱스는 유니코드 코드포인트, to 제외.',
+      text: 'font는 내장 Song Myung / Black Han Sans 또는 범용 serif/sans-serif/monospace. wordStep은 단어 시작 간격(프레임). tracking·strokeWidth는 em, skewX는 도, shadow는 {color,x,y,blur}(em), distress는 0~1. reveal 또는 keys.visible로 글자 공개. highlights:[{from,to,at,color}], 코드포인트 인덱스, to 제외.',
       scope:
-        'distortion은 같은 그룹에서 앞서 그린 레이어에 적용. 레이어 하나에 걸려면 그룹에 그 레이어와 왜곡만 넣기. 루트에 두면 기존 편집 화면을 포함. mode=bands|wave|rgb, strength 0~1, bands 2~160, speed 0~12, rgb 0~1.',
+        'distortion은 같은 그룹에서 앞서 그린 레이어에 적용. 루트는 기존 편집 화면을 포함. mode=bands|slices|wave|rgb, strength 0~1, bands 2~160, speed 0~12, rgb 0~1. 색조는 tint, 가장자리 연장은 edge:"extend".',
     },
   };
   function dims(aspect) {
@@ -580,6 +583,7 @@
     host = adapter;
     window.CUTROOM_AI = Object.freeze({
       context: sourceContext,
+      importFont: host.importFont,
       template,
       validate,
       apply,
@@ -590,6 +594,8 @@
       openReference,
       referenceFrame: (seconds = 0) => still(refAsset(), seconds),
       referenceSheet,
+      referenceMotion: (start,end,options={}) => CutReferenceMotion.sample(refAsset(),start,end,options,MediaIO.frame),
+      placeObject: CutSceneTemplates.placeObject,
       help: () => structuredClone(help),
       remove(id) {
         find(id);

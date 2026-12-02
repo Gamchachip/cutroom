@@ -106,6 +106,7 @@
 
     const media = new Set();
     const imported = new Set();
+    const fontNames = CutSceneFonts.validate(p.sceneFonts);
     for (const m of p.media) {
       unique(m);
       check(nonempty(m.name), '미디어 이름이 비어 있습니다.');
@@ -113,6 +114,10 @@
       if (Object.hasOwn(m, 'demo')) {
         check(demos.has(m.demo), '지원하지 않는 내장 샘플 이름입니다.');
       } else imported.add(m.id);
+    }
+    for (const font of p.sceneFonts ?? []) {
+      check(!media.has(font.id), '글꼴과 미디어 ID가 중복됩니다.');
+      imported.add(font.id);
     }
 
     function source(item, span) {
@@ -209,7 +214,7 @@
         );
       }
       if (effect.type === 'scene') {
-        CutScene.validate(effect.scene, media);
+        CutScene.validate(effect.scene, media, fontNames);
         check(optional(effect, 'sourceStart', validTime), '장면 시작 프레임이 잘못되었습니다.');
       }
       if (effect.type === 'split') source(effect, effect.end - effect.start);
@@ -241,6 +246,7 @@
     // Capture a single revision before asynchronously retrieving any original files.
     const snapshot = structuredClone(project);
     const imported = validateProject(snapshot);
+    const fonts = new Map((snapshot.sceneFonts ?? []).map(font => [font.id, font]));
     const entries = [];
     const originals = [];
     let offset = 0;
@@ -251,6 +257,8 @@
         '프로젝트에 사용한 원본 미디어를 찾을 수 없습니다.',
       );
       check(Number.isSafeInteger(offset + blob.size), '백업 파일이 지원하는 크기를 초과합니다.');
+      const font = fonts.get(id);
+      if (font) await CutSceneFonts.stage(font.name, blob, font);
       entries.push({ id, offset, size: blob.size, type: blob.type, crc32: await checksum(blob) });
       originals.push(blob);
       offset += blob.size;
@@ -300,6 +308,7 @@
     }
     check(record(manifest) && manifest.version === 1, '이 버전의 CUTROOM 백업을 열 수 없습니다.');
     const expected = validateProject(manifest.project);
+    const fontRecords = new Map((manifest.project.sceneFonts ?? []).map(font => [font.id, font]));
     check(
       Array.isArray(manifest.files) && manifest.files.length === expected.size,
       '백업에서 원본 미디어 목록이 일치하지 않습니다.',
@@ -316,6 +325,8 @@
         '백업의 원본 미디어 위치 또는 크기가 올바르지 않습니다.',
       );
       const end = offset + entry.size;
+      const font = fontRecords.get(entry.id);
+      if (font) check(entry.size === font.size, '백업의 글꼴 원본 크기가 다릅니다.');
       check(
         Number.isSafeInteger(end) && end <= file.size - payload,
         '백업의 원본 미디어 위치 또는 크기가 올바르지 않습니다.',
@@ -338,7 +349,10 @@
         '원본 미디어 데이터가 손상되었습니다.',
       );
     }
-    return { project: manifest.project, files };
+    const fonts = [];
+    for (const font of fontRecords.values())
+      fonts.push(await CutSceneFonts.stage(font.name, files.get(font.id), font));
+    return { project: manifest.project, files, fonts };
   }
 
   window.CutArchive = { pack, unpack };
