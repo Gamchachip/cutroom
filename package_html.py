@@ -23,12 +23,8 @@ def build():
     page = read(ROOT / "index.html")
     css = read(ROOT / "studio.css")
     resources = {}
-    for folder, pattern, mime in [
-        
-        ("vendor", "*.js", "application/javascript"),
-    ]:
-        for path in sorted((ROOT / folder).glob(pattern)):
-            resources[path.relative_to(ROOT).as_posix()] = data_url(path, mime)
+    for path in sorted((ROOT / "vendor").glob("*.js")):
+        resources[path.relative_to(ROOT).as_posix()] = data_url(path, "application/javascript")
 
     def stylesheet_asset(match):
         path = match.group(1)
