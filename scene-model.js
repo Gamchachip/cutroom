@@ -1,0 +1,228 @@
+// Declarative scene format. Times are integer frames at the scene's own frame rate.
+(() => {
+  'use strict';
+  const ranges = {
+    blur: [0, 0.08],
+    saturation: [0, 3],
+    visible: [0, 1],
+    x: [-8, 8],
+    y: [-8, 8],
+    w: [0.001, 8],
+    h: [0.001, 8],
+    rotation: [-3600, 3600],
+    opacity: [0, 1],
+    zoom: [1, 16],
+    focusX: [0, 1],
+    focusY: [0, 1],
+    strength: [0, 1],
+  };
+  const defaults = {
+    blur: 0,
+    saturation: 1,
+    visible: 1,
+    x: 0.5,
+    y: 0.5,
+    w: 1,
+    h: 1,
+    rotation: 0,
+    opacity: 1,
+    zoom: 1,
+    focusX: 0.5,
+    focusY: 0.5,
+    strength: 0.6,
+  };
+  const properties = {
+    group: ['layers'],
+    media: ['assetId', 'sourceSeconds', 'fit', 'freeze'],
+    rect: ['color'],
+    text: ['text', 'size', 'color', 'font', 'weight', 'align', 'reveal', 'highlights', 'stroke'],
+    distortion: ['mode', 'bands', 'speed', 'rgb'],
+  };
+  const frame = (n) => Number.isSafeInteger(n) && n >= 0 && n <= 216000;
+  const check = (ok, path, reason) => {
+    if (!ok) throw new Error(path + ' · ' + reason);
+  };
+  const between = (v, lo, hi) => Number.isFinite(v) && v >= lo && v <= hi;
+  const color = (v) => typeof v === 'string' && /^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(v);
+  const record = (o) => !!o && typeof o === 'object' && !Array.isArray(o);
+  function fields(obj, allowed, path) {
+    check(record(obj), path, '객체가 필요합니다.');
+    for (const key of Object.keys(obj))
+      check(allowed.includes(key), path + '.' + key, '지원하지 않는 필드입니다.');
+  }
+  function validate(scene, mediaIds) {
+    fields(scene, ['version', 'name', 'fps', 'startFrame', 'frames', 'layers', 'trimIn', 'trimOut'], 'scene');
+    check(
+      scene.version === 1 && [24, 30, 60].includes(scene.fps),
+      'scene',
+      'version 1과 fps 24/30/60을 사용하세요.',
+    );
+    check(
+      typeof scene.name === 'string' && scene.name.trim() && scene.name.length <= 120,
+      'name',
+      '1~120자 이름이 필요합니다.',
+    );
+    check(
+      frame(scene.startFrame) &&
+        frame(scene.frames) &&
+        scene.frames > 0 &&
+        frame(scene.startFrame + scene.frames),
+      'frames',
+      '장면 시작과 길이는 유효한 정수 프레임이어야 합니다.',
+    );
+    check(
+      frame(scene.trimIn ?? 0) &&
+        frame(scene.trimOut ?? scene.frames) &&
+        (scene.trimIn ?? 0) < (scene.trimOut ?? scene.frames) &&
+        (scene.trimOut ?? scene.frames) <= scene.frames,
+      'trimIn/trimOut',
+      '장면 안의 유효한 프레임 구간이 필요합니다.',
+    );
+    const ids = new Set();
+    function visit(layers, depth, parentFrames, path) {
+      check(
+        Array.isArray(layers) && layers.length > 0 && depth <= 5,
+        path,
+        '비어 있지 않은 레이어 배열과 최대 5단계 그룹이 필요합니다.',
+      );
+      for (const [i, l] of layers.entries()) {
+        const p = path + '[' + i + ']';
+        check(record(l) && Object.hasOwn(properties, l.type), p, '지원하지 않는 레이어 종류입니다.');
+        fields(
+          l,
+          ['id', 'type', 'in', 'out', 'mask', 'keys', ...Object.keys(ranges), ...properties[l.type]],
+          p,
+        );
+        check(
+          typeof l.id === 'string' && l.id.length <= 90 && l.id.trim() && !ids.has(l.id) && ids.size < 160,
+          p,
+          '고유한 레이어 ID가 필요합니다 (최대 160개).',
+        );
+        ids.add(l.id);
+        const start = l.in ?? 0,
+          end = l.out ?? parentFrames;
+        check(
+          frame(start) && frame(end) && start < end && end <= parentFrames,
+          p,
+          'in/out 범위가 부모 구간을 벗어났습니다.',
+        );
+        for (const [k, [lo, hi]] of Object.entries(ranges))
+          if (k in l) check(between(l[k], lo, hi), p + '.' + k, '값의 범위를 확인하세요.');
+        if ('mask' in l)
+          check(
+            Array.isArray(l.mask) &&
+              l.mask.length >= 3 &&
+              l.mask.length <= 32 &&
+              l.mask.every(
+                (pt) => Array.isArray(pt) && pt.length === 2 && pt.every((v) => between(v, -2, 3)),
+              ),
+            p + '.mask',
+            '다각형 꼭짓점 [x,y] 세 개 이상이 필요합니다.',
+          );
+        if ('keys' in l) {
+          fields(l.keys, Object.keys(ranges), p + '.keys');
+          for (const [prop, keys] of Object.entries(l.keys)) {
+            check(Array.isArray(keys) && keys.length <= 256, p, '키프레임 배열을 확인하세요.');
+            let prev = -1;
+            for (const k of keys) {
+              fields(k, ['f', 'v', 'ease'], p + '.keys.' + prop);
+              check(
+                frame(k.f) &&
+                  k.f > prev &&
+                  k.f < end - start &&
+                  between(k.v, ...ranges[prop]) &&
+                  ['linear', 'hold', 'out'].includes(k.ease ?? 'linear'),
+                p + '.keys.' + prop,
+                '시각·값·보간을 확인하세요.',
+              );
+              prev = k.f;
+            }
+          }
+        }
+        if (l.type === 'media') {
+          check(mediaIds.has(l.assetId), p + '.assetId', '시각 미디어를 먼저 가져오세요.');
+          check(
+            between(l.sourceSeconds ?? 0, 0, 86400) &&
+              ['contain', 'cover'].includes(l.fit ?? 'cover') &&
+              (!('freeze' in l) || typeof l.freeze === 'boolean'),
+            p,
+            '소재 재생 설정을 확인하세요.',
+          );
+        }
+        if ('color' in l) check(color(l.color), p, '색상은 #RRGGBB 또는 #RRGGBBAA 형식입니다.');
+        if (l.type === 'text') {
+          const chars = typeof l.text === 'string' ? Array.from(l.text) : [];
+          check(
+            chars.length &&
+              chars.length <= 2000 &&
+              between(l.size ?? 0.12, 0.005, 2) &&
+              ['left', 'center', 'right'].includes(l.align ?? 'center') &&
+              ['sans-serif', 'serif', 'monospace'].includes(l.font ?? 'sans-serif') &&
+              [400, 700, 900].includes(l.weight ?? 900),
+            p,
+            '문구·크기·정렬·서체를 확인하세요.',
+          );
+          if ('stroke' in l) check(color(l.stroke), p + '.stroke', '색상을 확인하세요.');
+          if ('reveal' in l) check(frame(l.reveal), p + '.reveal', '완전히 나타날 때까지의 프레임 수입니다.');
+          if ('highlights' in l) {
+            check(
+              Array.isArray(l.highlights) && l.highlights.length <= 64,
+              p,
+              '강조 구간은 최대 64개입니다.',
+            );
+            for (const run of l.highlights) {
+              fields(run, ['from', 'to', 'at', 'color'], p + '.highlights');
+              check(
+                frame(run.from) &&
+                  frame(run.to) &&
+                  run.from < run.to &&
+                  run.to <= chars.length &&
+                  frame(run.at) &&
+                  run.at < end - start &&
+                  color(run.color),
+                p + '.highlights',
+                '문자 범위·색상·시점을 확인하세요.',
+              );
+            }
+          }
+        }
+        if (l.type === 'distortion')
+          check(
+            ['bands', 'wave', 'rgb'].includes(l.mode) &&
+              Number.isInteger(l.bands ?? 24) &&
+              between(l.bands ?? 24, 2, 160) &&
+              between(l.speed ?? 1, 0, 12) &&
+              between(l.rgb ?? 0, 0, 1),
+            p,
+            '왜곡 종류·띠 수·속도·색 분리 강도를 확인하세요.',
+          );
+        if (l.type === 'group') visit(l.layers, depth + 1, end - start, p + '.layers');
+      }
+    }
+    visit(scene.layers, 1, scene.frames, 'layers');
+    return scene;
+  }
+  function value(l, k, f) {
+    let from = { f: 0, v: l[k] ?? defaults[k] };
+    for (const key of l.keys?.[k] ?? []) {
+      if (key.f > f) {
+        let t = (f - from.f) / (key.f - from.f);
+        if (key.ease === 'hold') t = 0;
+        if (key.ease === 'out') t = 1 - (1 - t) ** 3;
+        return from.v + (key.v - from.v) * t;
+      }
+      from = key;
+    }
+    return from.v;
+  }
+  function* active(layers, f) {
+    for (const l of layers) {
+      if (f < (l.in ?? 0) || f >= (l.out ?? Infinity)) continue;
+      yield [l, f - (l.in ?? 0)];
+    }
+  }
+  function horizon(project, fallback = 0) {
+    return project.effects.reduce((end, e) => (e.type === 'scene' ? Math.max(end, e.end) : end), fallback);
+  }
+  window.CutScene = Object.freeze({ validate, value, active, horizon, ranges, properties });
+})();

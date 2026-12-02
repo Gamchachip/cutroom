@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#121414" />
+    <title>CUTROOM · 영상 편집기</title>
+    <link rel="stylesheet" href="studio.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23c5fa73'/%3E%3Cpath d='M8 8h9l-5 8H3zm12 0h9L17 25H8z' fill='%23151a10'/%3E%3C/svg%3E"
+    />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"><b></b><b></b></span><strong>CUTROOM</strong>
+      </div>
+      <span class="top-divider"></span>
+      <div class="project-wrap">
+        <button id="projectMenuBtn" class="project-button" aria-expanded="false">
+          <span id="projectName">CUTROOM 프로젝트</span><i data-i="chevron-down"></i>
+        </button>
+        <div id="projectMenu" class="menu" hidden>
+          <button id="renameProject"><i data-i="pencil"></i>이름 변경</button
+          ><button id="saveProjectFile">프로젝트 파일 저장</button
+          ><button id="openProjectFile">프로젝트 파일 열기</button
+          ><button id="newProject"><i data-i="plus"></i>새 프로젝트</button
+          >
+        </div>
+      </div>
+      <span id="saveStatus" class="save-state" role="status"><b></b><span>로컬 프로젝트</span></span>
+      <div class="top-actions">
+        <button class="icon-btn" id="undo" title="실행 취소 (Ctrl+Z)" aria-label="실행 취소">
+          <i data-i="undo-2"></i></button
+        ><button class="icon-btn" id="redo" title="다시 실행 (Ctrl+Shift+Z)" aria-label="다시 실행">
+          <i data-i="redo-2"></i></button
+        ><span class="top-divider"></span
+        ><button class="primary" id="exportBtn"><i data-i="download"></i>MP4 내보내기</button>
+      </div>
+    </header>
+    <input type="file" id="projectFile" accept=".cutroom" hidden />
+    <main>
+      <div class="workflow-bar">
+        <div class="workflow-modes" aria-label="편집 용도">
+          <button data-workflow="trailer">게임 트레일러</button
+          ><button data-workflow="youtube">유튜브 영상</button
+          ><button data-workflow="shorts">쇼츠 · 릴스</button>
+        </div>
+        <button class="quiet" id="quickGuide"><i data-i="keyboard"></i>사용 안내</button>
+      </div>
+      <div class="desk">
+        <aside class="media-panel panel">
+          <div class="panel-head">
+            <h2><i data-i="folder-open"></i>미디어</h2>
+            <span class="count" id="mediaCount">0</span>
+          </div>
+          <div class="media-body">
+            <button class="import" id="importBtn"><i data-i="plus"></i>미디어 가져오기</button
+            ><input
+              type="file"
+              id="files"
+              multiple
+              accept="image/png,image/jpeg,image/webp,video/*,audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg"
+              hidden
+            />
+            <div class="list-label">프로젝트 미디어</div>
+            <div id="assetList" class="asset-list"></div>
+            <section class="clip-panel">
+              <div class="section-head">
+                <i data-i="sliders-horizontal"></i>
+                <h3>클립 속성</h3>
+              </div>
+              <div id="clipInfo" class="weak">타임라인에서 클립을 선택하세요.</div>
+              <div id="clipControls" hidden>
+                <div class="field-pair">
+                  <label>원본 시작 (초)<input id="trimIn" type="number" step="0.01" min="0" /></label
+                  ><label>원본 끝 (초)<input id="trimOut" type="number" step="0.01" min="0" /></label>
+                </div>
+                <div class="inline-row volume-row">
+                  <i data-i="volume-2"></i
+                  ><input id="clipVolume" aria-label="클립 음량" type="range" min="0" max="100" /><output
+                    id="volValue"
+                  ></output>
+                </div>
+                <div id="clipFrame" class="clip-frame">
+                  <label class="form-label"
+                    >화면 맞춤<select id="frameFit">
+                      <option value="cover">화면 채우기</option>
+                      <option value="contain">전체 보기 · 여백</option>
+                    </select></label
+                  >
+                  <details id="focusDetails">
+                    <summary>자르기 위치</summary>
+                    <label class="form-label"
+                      >가로 중심<input id="frameX" type="range" min="0" max="100" /></label
+                    ><label class="form-label"
+                      >세로 중심<input id="frameY" type="range" min="0" max="100"
+                    /></label>
+                  </details>
+                </div>
+                <label id="audioRoleLabel" class="form-label" hidden
+                  >오디오 트랙<select id="audioRole">
+                    <option value="bgm">배경음악</option>
+                    <option value="sfx">효과음</option>
+                    <option value="voice">내레이션</option>
+                  </select></label
+                >
+                <div class="field-pair" id="audioFades" hidden>
+                  <label>페이드 인 (초)<input id="fadeIn" type="number" min="0" step=".1" /></label
+                  ><label>페이드 아웃 (초)<input id="fadeOut" type="number" min="0" step=".1" /></label>
+                </div>
+                <button class="sub-btn full" id="trimApply">트림 적용</button>
+              </div>
+            </section>
+          </div>
+        </aside>
+        <section class="viewer panel" id="viewer">
+          <div class="panel-head">
+            <h2><i data-i="monitor"></i>미리보기</h2>
+            <button
+              class="quiet"
+              id="toggleGuides"
+              title="내보내기에는 표시되지 않는 자막 안전 영역"
+              aria-pressed="false"
+            >
+              안전 영역
+            </button>
+            <label class="ratio-select"
+              ><i data-i="rectangle-horizontal"></i
+              ><select id="aspect" aria-label="프로젝트 화면 비율">
+                <option value="landscape">16:9</option>
+                <option value="portrait">9:16</option>
+                <option value="square">1:1</option></select
+              ><i data-i="chevron-down"></i
+            ></label>
+          </div>
+          <div class="stage" id="stage">
+            <div class="canvas-wrap" id="canvasWrap">
+              <canvas id="preview" width="960" height="540" aria-label="편집 영상 미리보기"></canvas>
+              <div id="safeGuides" class="safe-guides" aria-hidden="true" hidden></div>
+              <div class="stage-empty" id="emptyPreview" hidden>
+                <i data-i="film"></i>
+                <p>미리 볼 클립이 없습니다</p>
+                <button class="sub-btn" id="emptyImport">영상 가져오기</button>
+              </div>
+            </div>
+          </div>
+          <div class="transport">
+            <div class="time-readout">
+              <b id="playTime">00:00.00</b><span>/</span><span id="totalTime">00:00.00</span>
+            </div>
+            <div class="transport-mid">
+              <button id="prev" class="icon-btn" title="이전 컷" aria-label="이전 컷">
+                <i data-i="skip-back"></i></button
+              ><button id="play" class="play" title="재생 / 일시정지 (Space)" aria-label="재생">
+                <i data-i="play"></i></button
+              ><button id="next" class="icon-btn" title="다음 컷" aria-label="다음 컷">
+                <i data-i="skip-forward"></i>
+              </button>
+            </div>
+            <div class="transport-end">
+              <button id="mute" class="icon-btn" aria-label="미리보기 음소거" title="미리보기 음소거">
+                <i data-i="volume-2"></i></button
+              ><button
+                id="fullscreen"
+                class="icon-btn"
+                aria-label="미리보기 전체 화면"
+                title="미리보기 전체 화면"
+              >
+                <i data-i="maximize-2"></i>
+              </button>
+            </div>
+          </div>
+        </section>
+        <aside class="fx-panel panel">
+          <div class="panel-head">
+            <h2><i data-i="layers"></i><span id="inspectorTitle">편집 도구</span></h2>
+            <button id="inspectorBack" class="sub-btn" hidden>도구로 돌아가기</button>
+          </div>
+          <div id="workHome" class="work-home"></div>
+          <div class="fx-body" hidden>
+            <div class="fx-tabs" id="fxTabs" aria-label="효과 유형"></div>
+            <div class="cut-context" id="cutContext" hidden></div>
+            <div class="preset-heading">
+              <h3 id="presetHeading">CRT 프리셋</h3>
+              <span class="count" id="presetCount">4</span>
+            </div>
+            <div id="presetList" class="preset-list"></div>
+            <div class="param-panel" id="params"></div>
+            <details class="timing-details" id="timeDetails">
+              <summary>시작·끝 시각</summary>
+              <div class="field-pair range-fields">
+                <label>구간 시작 (초)<input id="rangeStart" type="number" min="0" step="0.01" /></label
+                ><label>구간 끝 (초)<input id="rangeEnd" type="number" min="0" step="0.01" /></label>
+              </div>
+            </details>
+            <div class="fx-actions">
+              <button id="audition" class="sub-btn" title="선택 구간 재생" aria-label="효과 미리 재생">
+                <i data-i="play"></i>구간 재생</button
+              ><span id="liveFx" class="live-fx" role="status">실시간 적용</span>
+            </div>
+            <button id="cancelEdit" class="sub-btn full" hidden>새 효과 추가 모드</button>
+          </div>
+        </aside>
+      </div>
+      <section class="timeline panel" aria-label="편집 타임라인">
+        <div class="timeline-head">
+          <div class="timeline-title">
+            <i data-i="list-video"></i>
+            <h2>타임라인</h2>
+          </div>
+          <span class="tool-sep"></span>
+          <div class="editing-tools">
+            <button class="tool" id="cut" title="재생 위치에서 컷 나누기 (S)">
+              <i data-i="scissors"></i><span>컷 나누기</span></button
+            ><button
+              class="icon-btn"
+              id="moveLeft"
+              title="선택한 클립 앞으로"
+              aria-label="선택한 클립 앞으로"
+            >
+              <i data-i="move-left"></i></button
+            ><button
+              class="icon-btn"
+              id="moveRight"
+              title="선택한 클립 뒤로"
+              aria-label="선택한 클립 뒤로"
+            >
+              <i data-i="move-right"></i></button
+            ><button
+              class="icon-btn"
+              id="delete"
+              title="선택 항목 삭제 (Delete)"
+              aria-label="선택 항목 삭제"
+            >
+              <i data-i="trash-2"></i>
+            </button>
+          </div>
+          <div class="timeline-main-tools">
+            <button class="tool" id="openScene">AI 장면</button>
+            <button class="tool" id="addCaption"><i data-i="type"></i>자막</button>
+            <button class="tool" id="joinTool">전환</button>
+            <button class="tool" id="moreTools" aria-expanded="false" aria-controls="extraTools">
+              더보기 <i data-i="chevron-down"></i>
+            </button>
+          </div>
+          <div class="zoom">
+            <button id="zoomOut" class="icon-btn" aria-label="타임라인 축소">
+              <i data-i="minus"></i></button
+            ><input
+              id="zoomRange"
+              type="range"
+              min="1"
+              max="5"
+              step=".25"
+              value="1"
+              aria-label="타임라인 확대 비율"
+            /><button id="zoomIn" class="icon-btn" aria-label="타임라인 확대">
+              <i data-i="plus"></i>
+            </button>
+          </div>
+        </div>
+        <div class="timeline-commands" id="extraTools" hidden aria-label="타임라인 편집 도구">
+          <div>
+            <button id="trimLeft" title="클립 시작부터 재생 헤드까지 리플 삭제 (Q)">앞 트림</button
+            ><button id="trimRight" title="재생 헤드부터 클립 끝까지 리플 삭제 (W)">뒤 트림</button
+            ><button id="rangeDelete" title="선택 구간 삭제 후 뒤쪽 영상 당기기">구간 삭제</button>
+          </div>
+          <div>
+            <button
+              id="copyItems"
+              title="선택한 타임라인 항목 복사 (Ctrl+C)"
+              aria-keyshortcuts="Control+C Meta+C"
+            >
+              복사
+            </button>
+            <button
+              id="pasteItems"
+              title="재생 헤드에 항목 붙여넣기 (Ctrl+V)"
+              aria-keyshortcuts="Control+V Meta+V"
+            >
+              붙여넣기
+            </button>
+            <button id="duplicate" title="재생 헤드에 선택 항목 복제 (Ctrl+D)">복제</button>
+          </div>
+          <div>
+            <button id="copyStyle">스타일 복사</button><button id="pasteStyle">스타일 붙여넣기</button>
+          </div>
+          <div>
+            <button id="voiceTool">내레이션 녹음</button>
+            <button id="emptyTracks" aria-pressed="false">빈 트랙 표시</button>
+            <button id="addMarker" title="재생 중에도 현재 위치에 마커 추가 (M)">＋ 비트 마커</button
+            ><button id="snap" aria-pressed="true" title="컷·재생 헤드·마커에 맞추기">스냅</button>
+          </div>
+        </div>
+        <div class="track-area">
+          <div class="track-labels">
+            <div class="ruler-label"><i data-i="clock-3"></i></div>
+            <div class="track-label video"><i data-i="film"></i>영상<span>V1</span></div>
+            <div class="track-label audio"><i data-i="volume-2"></i>배경음악<span>A1</span></div>
+            <div class="track-label sfx"><i data-i="volume-2"></i>효과음·음성<span>A2</span></div>
+            <div class="track-label effect"><i data-i="layers"></i>효과<span>FX</span></div>
+            <div class="track-label caption"><i data-i="type"></i>자막<span>T1</span></div>
+            <div class="track-label motion"><i data-i="sparkles"></i>그래픽<span>G1</span></div>
+          </div>
+          <div id="trackScroll" class="track-scroll">
+            <div id="tracks" class="tracks" role="group" aria-label="타임라인 트랙" tabindex="-1">
+              <div class="ruler lane" id="ruler" title="클릭하여 탐색 · 드래그하여 구간 선택"></div>
+              <div class="video-lane lane" id="videoTrack"></div>
+              <div class="audio-lane lane" id="audioTrack" title="배경음악을 여기에 놓으세요"></div>
+              <div class="audio-lane lane" id="sfxTrack" title="효과음을 여기에 놓으세요"></div>
+              <div class="effect-lane lane" id="fxTrack"></div>
+              <div class="caption-lane lane" id="captionTrack"></div>
+              <div class="motion-lane lane" id="motionTrack"></div>
+              <div id="playhead" class="playhead" title="손잡이를 끌어 재생 위치 이동"><b></b></div>
+            </div>
+          </div>
+        </div>
+        <div class="timeline-foot">
+          <span id="selectionInfo">구간 선택</span>
+          <span class="gesture-hint">클립을 끌어 이동 · 가장자리를 끌어 트림</span>
+          <button id="keyHelp" class="quiet"><i data-i="keyboard"></i>단축키</button>
+        </div>
+      </section>
+    </main>
+    <dialog id="dialog">
+      <form id="dialogForm" method="dialog">
+        <header>
+          <h2 id="dialogTitle"></h2>
+          <button type="button" class="icon-btn" id="dialogClose" aria-label="닫기">
+            <i data-i="x"></i>
+          </button>
+        </header>
+        <div id="dialogBody"></div>
+        <footer id="dialogActions"></footer>
+      </form>
+    </dialog>
+    <div id="toast" role="status" class="toast" hidden></div>
+    <script src="ui/icons.js"></script>
+    <!-- media.js loads its local codecs; the editor does not upload source files. -->
+    <script src="scene-model.js"></script>
+    <script src="scene-renderer.js"></script>
+    <script src="scene-templates.js"></script>
+    <script src="scene-editor.js"></script>
+    <script src="project-archive.js"></script>
+    <script src="media.js"></script>
+    <script src="timeline-model.js"></script>
+    <script src="renderer.js"></script>
+    <script src="timeline-gestures.js"></script>
+    <script src="trailer-kit.js"></script>
+    <script src="voiceover.js"></script>
+    <script src="narration-ui.js"></script>
+    <script src="chat-timeline.js"></script>
+    <script src="frame-sampler.js"></script>
+    <script src="studio.js"></script>
+  </body>
+</html>
