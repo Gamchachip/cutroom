@@ -42,6 +42,7 @@
   const properties = {
     group: ['layers', 'prerender'],
     media: ['assetId', 'sourceSeconds', 'fit', 'freeze'],
+    scene3d: ['model', 'camera', 'parts', 'shadow'],
     rect: ['color'],
     text: ['text', 'size', 'color', 'font', 'weight', 'align', 'reveal', 'highlights', 'stroke',
       'strokeWidth', 'shadow', 'tracking', 'wordStep', 'distress', 'fontAsset'],
@@ -60,7 +61,65 @@
     for (const key of Object.keys(obj))
       check(allowed.includes(key), path + '.' + key, '지원하지 않는 필드입니다.');
   }
-  function validate(scene, mediaIds, fontNames = new Set()) {
+  function partTiming(part) {
+    const duration = part.duration ?? 10;
+    const impact = part.impact ?? Math.max(1, Math.floor(duration * .55));
+    const peak = part.peak ?? Math.max(impact + 1, Math.floor(duration * .8));
+    return { impact, peak, duration };
+  }
+  function validate3D(layer, span, path, models) {
+    check(typeof layer.model === 'string' && models.has(layer.model), path + '.model', '등록한 GLB 이름을 사용하세요.');
+    const vector = v => Array.isArray(v) && v.length === 3 && v.every(n => between(n, -1e7, 1e7));
+    const easing = v => ['hold', 'linear', 'in', 'out', 'spring'].includes(v);
+    function checkCamera(pose, p) {
+      for (const key of ['position', 'target'])
+        if (key in pose) check(vector(pose[key]), p + '.' + key, '3차원 좌표 [x,y,z]가 필요합니다.');
+      if ('fov' in pose) check(between(pose.fov, 1, 150), p + '.fov', '세로 화각은 1~150도입니다.');
+    }
+    if ('camera' in layer) {
+      const camera = layer.camera, p = path + '.camera';
+      fields(camera, ['position', 'target', 'fov', 'keys'], p);
+      checkCamera(camera, p);
+      if ('keys' in camera) {
+        check(Array.isArray(camera.keys) && camera.keys.length <= 256, p, '카메라 키프레임 배열을 확인하세요.');
+        let previous = -1;
+        for (const k of camera.keys) {
+          fields(k, ['f', 'position', 'target', 'fov', 'ease'], p + '.keys');
+          check(frame(k.f) && k.f > previous && k.f < span && easing(k.ease ?? 'linear') &&
+            ['position', 'target', 'fov'].some(key => key in k), p + '.keys', '카메라 키의 시각·값·보간을 확인하세요.');
+          checkCamera(k, p + '.keys');
+          previous = k.f;
+        }
+      }
+    }
+    if ('shadow' in layer)
+      check(typeof layer.shadow === 'boolean', path + '.shadow', '바닥 그림자 사용 여부를 지정하세요.');
+    if (!('parts' in layer)) return;
+    check(Array.isArray(layer.parts) && layer.parts.length <= 160, path + '.parts', '부품은 최대 160개입니다.');
+    const names = new Set(), available = models instanceof Map ? models.get(layer.model) : null;
+    for (const [i, part] of layer.parts.entries()) {
+      const p = path + '.parts[' + i + ']';
+      fields(part, ['name', 'motion', 'in', 'impact', 'peak', 'duration', 'travel', 'scaleY', 'rebound', 'approach'], p);
+      check(typeof part.name === 'string' && part.name.trim() && !names.has(part.name) &&
+        (!available || available.has(part.name)), p + '.name', 'GLB에서 한 번만 나오는 부품 이름을 지정하세요.');
+      names.add(part.name);
+      const start = part.in ?? 0, motion = part.motion ?? 'show';
+      check(frame(start) && start < span && ['show', 'drop', 'rise', 'unfold'].includes(motion),
+        p, '부품의 등장 프레임과 동작을 확인하세요.');
+      if (motion === 'show') {
+        fields(part, ['name', 'in', 'motion'], p);
+        continue;
+      }
+      const { impact, peak, duration } = partTiming(part);
+      check(frame(impact) && frame(peak) && frame(duration) &&
+        0 < impact && impact < peak && peak < duration && start + duration < span,
+        p, '0 < impact < peak < duration 순서와 레이어 길이를 확인하세요.');
+      check(between(part.travel ?? 1, 0, 1e7) && between(part.scaleY ?? .06, 0, 8) &&
+        between(part.rebound ?? .05, 0, 1e7) && easing(part.approach ?? 'linear'),
+        p, '이동 거리·펼침 배율·반동·보간을 확인하세요.');
+    }
+  }
+  function validate(scene, mediaIds, fontNames = new Set(), models = new Set()) {
     fields(scene, ['version', 'name', 'fps', 'startFrame', 'frames', 'layers', 'trimIn', 'trimOut'], 'scene');
     check(
       scene.version === 1 && [24, 30, 60].includes(scene.fps),
@@ -164,6 +223,7 @@
             '소재 재생 설정을 확인하세요.',
           );
         }
+        if (l.type === 'scene3d') validate3D(l, end - start, p, models);
         if ('color' in l) check(color(l.color), p, '색상은 #RRGGBB 또는 #RRGGBBAA 형식입니다.');
         if (l.type === 'text') {
           if ('fontAsset' in l) check(fontNames.has(l.fontAsset), p + '.fontAsset', '프로젝트에 등록한 글꼴 이름을 사용하세요.');
@@ -261,5 +321,5 @@
   function horizon(project, fallback = 0) {
     return project.effects.reduce((end, e) => (e.type === 'scene' ? Math.max(end, e.end) : end), fallback);
   }
-  window.CutScene = Object.freeze({ validate, value, active, horizon, ranges, properties, bundledFonts });
+  window.CutScene = Object.freeze({ validate, value, active, horizon, ranges, properties, bundledFonts, partTiming });
 })();

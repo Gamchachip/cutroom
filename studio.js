@@ -185,8 +185,11 @@
     (Math.abs(t - videoDuration()) < 0.00001 ? positions().at(-1) : null);
   const remember = (snapshot = JSON.stringify(project)) => {
     history.push(snapshot);
+    const dropSnapshots = history.length > 70 || future.length > 0;
     if (history.length > 70) history.shift();
     future = [];
+    if (dropSnapshots) CutSceneModels.prune(id =>
+      project.sceneModels?.some(model => model.id === id) || history.some(revision => revision.includes(id)));
   };
   function say(message) {
     $('toast').textContent = message;
@@ -2029,14 +2032,14 @@
             await new Promise((resolve, reject) => {
               const tx = db.transaction(['project', 'media'], 'readwrite');
               tx.objectStore('project').put(next, 'active');
-              for (const id of unused) tx.objectStore('media').delete(id);
-              for (const id of fontFiles.keys()) tx.objectStore('media').delete(id);
+              tx.objectStore('media').clear();
               tx.oncomplete = resolve;
               tx.onerror = tx.onabort = () => reject(tx.error);
             });
           }
           project = next;
           activateProjectFonts([]);
+          CutSceneModels.prune(() => false);
           itemClipboard = styleClipboard = null;
           history = [];
           future = [];
@@ -2323,11 +2326,53 @@
       drawUI();
     }
   }
+  function validateScenes(edit, visualAssets, modelNodes) {
+    const visualIds = new Set([...visualAssets].filter(([, asset]) => asset.width > 0).map(([id]) => id));
+    const fontNames = new Set((edit.sceneFonts ?? []).map(font => font.name));
+    for (const effect of edit.effects) {
+      if (effect.type === 'scene') CutScene.validate(effect.scene, visualIds, fontNames, modelNodes);
+    }
+  }
+  async function importSceneModel(name, file) {
+    if (busy || exporting) throw new Error('편집기가 작업 중입니다.');
+    stop();
+    busy = true;
+    let staged;
+    try {
+      staged = await CutSceneModels.stage(name, file);
+      const current = project.sceneModels ?? [];
+      if (current.some(model => model.name === name && model.id === staged.meta.id)) return;
+      const next = [...current.filter(model => model.name !== name), staged.meta];
+      CutSceneModels.validate(next);
+      const nodes = CutSceneModels.nodeMap(next, new Map([[staged.meta.id, staged]]));
+      validateScenes(project, assets, nodes);
+      if (db && !persistError) {
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(['project', 'media'], 'readwrite');
+          tx.objectStore('media').put(file, staged.meta.id);
+          tx.objectStore('project').put({ ...project, sceneModels: next }, 'active');
+          tx.oncomplete = resolve;
+          tx.onerror = tx.onabort = () => reject(tx.error);
+        });
+      }
+      // The asset may already exist under another name in the redo stack.
+      const before = JSON.stringify(project);
+      project.sceneModels = next;
+      CutSceneModels.install(staged);
+      staged = null;
+      remember(before);
+    } finally {
+      CutSceneModels.release(staged);
+      busy = false;
+      drawUI();
+    }
+  }
   async function saveArchive() {
     if (busy || exporting) return;
     const snapshot = structuredClone(project);
     const sources = new Map(snapshot.media.map((m) => [m.id, originals.get(assets.get(m.id))]));
     for (const font of snapshot.sceneFonts ?? []) sources.set(font.id, fontFiles.get(font.id));
+    for (const model of snapshot.sceneModels ?? []) sources.set(model.id, CutSceneModels.original(model.id));
     try {
       const blob = await CutArchive.pack(snapshot, (id) => sources.get(id) || (db && dbGet('media', id)));
       download(blob, snapshot.name + '.cutroom');
@@ -2344,9 +2389,11 @@
     surfaces.forEach((el) => (el.inert = true));
     setStatus('프로젝트 파일 확인 중');
     const staged = new Map();
+    let stagedModels;
     try {
       const source = typeof file === 'function' ? await file() : file;
-      const { project: saved, files, fonts } = await CutArchive.unpack(source);
+      const { project: saved, files, fonts, models } = await CutArchive.unpack(source);
+      stagedModels = models;
       const next = {
         ...blankProject(),
         ...saved,
@@ -2354,11 +2401,7 @@
       };
       TrailerKit.migrateCaptions(next);
       for (const m of next.media) staged.set(m.id, await readSource(m, files.get(m.id)));
-      const visualIds = new Set([...staged].filter(([, asset]) => asset.width > 0).map(([id]) => id));
-      const fontNames = new Set((next.sceneFonts ?? []).map(font => font.name));
-      for (const effect of next.effects) {
-        if (effect.type === 'scene') CutScene.validate(effect.scene, visualIds, fontNames);
-      }
+      validateScenes(next, staged, CutSceneModels.nodeMap(next.sceneModels, models));
       for (const [clips, isAudio] of [
         [next.clips, false],
         [next.audio, true],
@@ -2389,6 +2432,9 @@
       staged.clear();
       project = next;
       activateProjectFonts(fonts);
+      for (const model of models.values()) CutSceneModels.install(model);
+      stagedModels = null;
+      CutSceneModels.prune(id => models.has(id));
       itemClipboard = styleClipboard = null;
       history = [];
       future = [];
@@ -2403,6 +2449,7 @@
       say('프로젝트 파일 열기 오류 · ' + errorText(err));
     } finally {
       for (const a of staged.values()) MediaIO.dispose(a);
+      if (stagedModels) for (const model of stagedModels.values()) CutSceneModels.release(model);
       busy = false;
       surfaces.forEach((el) => (el.inert = false));
       setStatus(db && !persistError ? '로컬 저장됨' : '이번 세션만 저장');
@@ -2411,7 +2458,7 @@
   }
   function confirmArchive(name, source) {
     if (busy || exporting) return;
-    if (!project.media.length) return restoreArchive(source);
+    if (!project.media.length && !project.sceneModels?.length && !project.effects.length) return restoreArchive(source);
     showDialog(
       '프로젝트 파일 열기',
       '<p class="modal-note">' +
@@ -2906,6 +2953,7 @@
     bind();
     drawUI();
     setStatus('프로젝트 여는 중');
+    const models = new Map();
     try {
       try {
         db = await openDB();
@@ -2915,11 +2963,16 @@
       const stored = db ? await dbGet('project', 'active') : null;
       if (stored?.version === 1) {
         CutSceneFonts.validate(stored.sceneFonts);
+        CutSceneModels.validate(stored.sceneModels);
         const fonts = [];
         for (const font of new Map((stored.sceneFonts ?? []).map(f => [f.id, f])).values())
           fonts.push(await CutSceneFonts.stage(font.name, await dbGet('media', font.id), font));
+        for (const model of new Map((stored.sceneModels ?? []).map(m => [m.id, m])).values())
+          models.set(model.id, await CutSceneModels.stage(model.name, await dbGet('media', model.id), model));
         for (const m of stored.media) await loadMedia(m, m.demo ? null : await dbGet('media', m.id));
+        validateScenes(stored, assets, CutSceneModels.nodeMap(stored.sceneModels, models));
         activateProjectFonts(fonts);
+        for (const model of models.values()) CutSceneModels.install(model);
         project = {
           ...blankProject(),
           ...stored,
@@ -2930,6 +2983,11 @@
       initializeSelection(false);
       setStatus(db ? '로컬 저장됨' : '이번 세션만 저장');
     } catch (err) {
+      for (const model of models.values()) CutSceneModels.release(model);
+      CutSceneModels.prune(() => false);
+      activateProjectFonts([]);
+      for (const asset of assets.values()) MediaIO.dispose(asset);
+      assets.clear();
       project = blankProject();
       initializeSelection(false);
       say('프로젝트 열기 오류 · ' + errorText(err));
@@ -2941,6 +2999,7 @@
   }
   CutSceneEditor.install({
     importFont: importSceneFont,
+    importModel: importSceneModel,
     snapshot: () => ({ project, assets, at, busy:busy || exporting }),
     write(effect) {
       commit(() => {

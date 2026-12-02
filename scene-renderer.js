@@ -5,7 +5,8 @@
   const fontLoads = new Map();
   const frozenGroups = new WeakMap();
   const canvasFonts = new WeakMap();
-  const noFonts = Object.freeze([]);
+  const canvasModels = new WeakMap();
+  const noAssets = Object.freeze([]);
   const frozenPixelBudget = 16 * 1024 * 1024;
 
   function cachedGroup(root, layer) {
@@ -60,10 +61,11 @@
       }));
     return fontLoads.get(spec);
   }
-  async function prepare(effect, time, read, root, fonts = noFonts) {
-    if (root && canvasFonts.get(root) !== fonts) {
+  async function prepare(effect, time, read, root, fonts = noAssets, models = noAssets) {
+    if (root && (canvasFonts.get(root) !== fonts || canvasModels.get(root) !== models)) {
       frozenGroups.delete(root);
       canvasFonts.set(root, fonts);
+      canvasModels.set(root, models);
     }
     const f = sceneFrame(effect, time);
     const frames = new Map(),
@@ -85,6 +87,7 @@
           const offset = (l.sourceSeconds ?? 0) + (l.freeze ? 0 : t / effect.scene.fps);
           pending.push(Promise.resolve(read(l.assetId, offset)).then((img) => frames.set(l.id, img)));
         }
+        if (l.type === 'scene3d') frames.set(l.id, CutSceneModels.resolve(models, l.model).scene);
       }
     }
     if (f < effect.scene.frames) visit(effect.scene.layers, f);
@@ -322,6 +325,7 @@
         if (l.type !== 'text')
           wipe(ctx, l.wipe, value(l, 'progress', t), -width / 2, -height / 2, width, height);
         ctx.globalAlpha = alpha;
+        if (l.type === 'scene3d') CutThree.draw(ctx, frames.get(l.id), l, t, width, height);
         if (l.type === 'text') text(ctx, l, t, width, height, frames.get(l));
         if (l.type === 'rect') {
           ctx.fillStyle = l.color ?? '#000000';

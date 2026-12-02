@@ -85,8 +85,8 @@ def run(args):
         references = sources([args.reference] if args.reference else None, ROOT / "references", {".mp4",".mov",".webm",".m4v"})
         if len(references) > 1:
             raise ValueError("Multiple reference videos found. Choose one with --reference.")
-    if not files and not args.project and not references and not args.font:
-        raise ValueError("Add source footage to media/, pass --media, or open a --project.")
+    if not files and not args.project and not references and not args.font and not args.model:
+        raise ValueError("Add footage with --media, a GLB with --model, or open a --project.")
     directory.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=directory.parent) as temporary, sync_playwright() as pw:
         work = Path(temporary) / "result"
@@ -109,6 +109,9 @@ def run(args):
             for name, path in args.font or []:
                 file = Path(path).resolve(strict=True)
                 attach(page, [str(file)], f"await CUTROOM_AI.importFont({json.dumps(name)},f[0]);")
+            for name, path in args.model or []:
+                file = Path(path).resolve(strict=True)
+                attach(page, [str(file)], f"await CUTROOM_AI.importModel({json.dumps(name)},f[0]);")
             if references:
                 attach(page, references, "await CUTROOM_AI.openReference(f[0]);")
             if args.command == "inspect":
@@ -130,9 +133,9 @@ def run(args):
                         raise ValueError("--motion-fps, --region and --track require --range.")
                     sheets = page.evaluate("sampleProjectFrames(CutProject.context())")
                     for i, sheet in enumerate(sheets):
-                        kind = "reference" if sheet["label"].startswith("REFERENCE") else "game"
+                        kind = sheet["label"].split(" ", 1)[0].lower()
                         write_image(sheet["image"], work / f"{i+1:02d}-{kind}.jpg")
-                result = {"media":len(context["media"]), "clips":len(context["clips"])}
+                result = {"media":len(context["media"]), "clips":len(context["clips"]), "models":len(context["models"])}
             else:
                 result = render(page,args,work)
         finally:
@@ -150,6 +153,8 @@ def main():
         sub.add_argument("--project", type=Path, help="Existing editable .cutroom file")
         sub.add_argument("--font", nargs=2, action="append", metavar=("NAME", "FILE"),
                          help="Embed a WOFF2, TTF or OTF under a layer fontAsset name (repeatable)")
+        sub.add_argument("--model", nargs=2, action="append", metavar=("NAME", "FILE"),
+                         help="Embed a self-contained GLB 2.0 under a scene3d model name (repeatable)")
         sub.add_argument("--out", type=Path, required=True, help="New output directory")
         if command == "inspect":
             sub.add_argument("--reference", type=Path)

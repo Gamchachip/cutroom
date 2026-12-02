@@ -17,7 +17,8 @@
       source: media.find((m) => m.id === c.assetId)?.alias,
       settings: project.clips[i].chatShot ?? null,
     }));
-    return { media, clips, fonts: state.fonts ?? [], project: state.project, aspect: state.aspect, reference: state.reference };
+    return { media, clips, fonts: state.fonts ?? [], models: state.models ?? [],
+      project: state.project, aspect: state.aspect, reference: state.reference };
   }
   // Change all template-local times together, including nested groups with their own clock.
   function retime(layers, oldSpan, newSpan) {
@@ -44,7 +45,7 @@
       if (layer.layers) retime(layer.layers, oldOut - oldIn, span);
     }
   }
-  function shotFrom(spec, materials, clipId, fontNames) {
+  function shotFrom(spec, materials, clipId, fontNames, modelNodes) {
     const media = (alias) => {
       const m = materials.find((a) => a.alias === alias);
       requireValue(m, '소재 ID를 확인하세요: ' + alias);
@@ -158,7 +159,7 @@
     }
     scene.layers.push(...resolveLayers(extra, frames));
     if (!scene.layers.length) return { clip, effect: null };
-    CutScene.validate(scene, new Set(materials.map((m) => m.id)), fontNames);
+    CutScene.validate(scene, new Set(materials.map((m) => m.id)), fontNames, modelNodes);
     return {
       clip,
       effect: {
@@ -190,10 +191,11 @@
       changes = new Map(),
       built = [];
     const fontNames = new Set((project.sceneFonts ?? []).map(font => font.name));
+    const modelNodes = new Map((brief.models ?? []).map(model => [model.name, new Set(model.nodes)]));
     for (const s of reply.shots) {
       const target = revise ? brief.clips.find((c) => c.alias === s.target) : null;
       requireValue(!revise || (target && !changes.has(target.id)), '수정할 컷 ID가 없거나 중복됐습니다.');
-      const shot = shotFrom(s, brief.media, target?.id ?? uid(), fontNames);
+      const shot = shotFrom(s, brief.media, target?.id ?? uid(), fontNames, modelNodes);
       built.push(shot);
       changes.set(shot.clip.id, shot);
     }

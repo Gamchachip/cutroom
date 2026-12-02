@@ -905,7 +905,7 @@
           : null,
         split ? read(split.assetId, number(split.sourceStart, 0) + t - split.start) : null,
         useBlend && next ? read(next.assetId, number(next.sourceStart, 0) - (current.end - t)) : null,
-        ...scenes.map(e => CutSceneRender.prepare(e, t, read, canvas, project.sceneFonts)),
+        ...scenes.map(e => CutSceneRender.prepare(e, t, read, canvas, project.sceneFonts, project.sceneModels)),
       ]);
     } catch (error) {
       if (request !== state.request) return false;

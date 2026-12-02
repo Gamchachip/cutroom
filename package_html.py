@@ -24,6 +24,9 @@ def build():
     css = read(ROOT / "studio.css")
     resources = {}
     for path in sorted((ROOT / "vendor").glob("*.js")):
+        # Classic scripts are inlined below. Only dynamically loaded codecs need data URLs.
+        if f'<script src="vendor/{path.name}"></script>' in page:
+            continue
         resources[path.relative_to(ROOT).as_posix()] = data_url(path, "application/javascript")
 
     def stylesheet_asset(match):
@@ -37,7 +40,11 @@ def build():
         raise ValueError("Expected one editor stylesheet")
 
     def inline_script(match):
-        source = read(ROOT / match.group(1))
+        path = ROOT / match.group(1)
+        if path.parent == ROOT / "vendor":
+            # Keep third-party source bytes (including shader literals) intact.
+            return f'<script src="{data_url(path, "application/javascript")}"></script>'
+        source = read(path)
         source = re.sub(r"</script", lambda _: r"<\/script", source, flags=re.IGNORECASE)
         return f"<script>{source}</script>"
 

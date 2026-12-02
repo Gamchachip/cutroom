@@ -1,3 +1,4 @@
 * text=auto
 vendor/*.js -text
+vendor/three-glb.min.js binary
 *.woff2 binary

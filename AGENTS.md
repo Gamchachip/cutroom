@@ -59,3 +59,12 @@
 - 이름표의 밑띠, 색 띠, 글자에 다른 `in`과 `wipe:"right",progress:0,keys:{progress:[{f:6,v:1,ease:"out"}]}`를 준다. 왜곡을 걸 대상과 `mode:"slices"`를 한 그룹에 넣고 읽혀야 할 제목은 그 뒤에 그린다. 전체 화면 엔딩은 마지막에 `mode:"wave",edge:"extend",tint:"#168aca"`를 둔다.
 - 완성 MP4를 다시 디코딩해 첫 등장·착지·반등·정착·다음 컷 첫 프레임을 원본과 비교한다. 단어 추가 시 기존 글자의 위치, 소품이 움직일 때 고정 기준점, 이름표 안의 글자 위치가 유지되는지 확인한다. 사용자는 원하는 수정만 말하면 된다.
 
+## 대화로 3D 소품을 만들거나 배치할 때
+
+1. 첨부된 GLB, 현재 프로젝트의 `models`, 연결된 Blender MCP에서 쓸 수 있는 컬렉션을 확인한다. 소품 제작 요청이고 MCP가 연결되어 있으면 Blender 버전·현재 장면·모드를 읽고 새 컬렉션에 작업한다. 카트리지·모니터처럼 독립적으로 움직일 부품은 이름 있는 부모 오브젝트와 기준점을 갖게 한다. 이미지를 재질로 썼다면 원본 이미지를 포함해 내보낸다.
+2. MCP에서 로컬 경로의 `blender_model.py`를 `runpy.run_path`로 열고 반환된 `export_model(collection_name, output_path)`을 호출한다. 이 함수는 지정한 컬렉션만 GLB로 내보낸다. 저장된 .blend가 있으면 `blender -b 작업.blend --python-exit-code 1 --python blender_model.py -- --collection "컬렉션 이름" --out 소품.glb`도 사용할 수 있다.
+3. 사용자가 한 장의 이미지로 입체를 복원해 달라고 하면 [TripoSR 생성 환경](docs/triposr.md)을 확인한다. 채팅에서 생성용 Python으로 `reconstruct_prop.py "media/prop.png" --out ".cutroom-work/props/prop.glb"`를 실행한다. 만들어진 모델의 정면·옆면과 원본을 대조해 텍스처·방향·바닥 위치를 확인하고, 같은 GLB 등록 및 합성 경로로 이어간다.
+4. `project_edit.py inspect`에 `--model "소품 이름" 소품.glb`를 추가한다. 기존 게임 컷 수정 시에는 `--project`도 함께 준다. 출력된 `models`에서 등록명과 실제 부품 이름을 읽고 `render`에도 같은 모델 인자를 준다. 저장된 프로젝트에 이미 있는 모델은 재등록할 필요가 없다.
+5. 샷의 `layers`에 3D 레이어를 넣는다. 예를 들어 `{"id":"dock","type":"scene3d","model":"단말기","parts":[{"name":"CardTXT","in":8,"motion":"drop","travel":2,"impact":2,"peak":3,"duration":5,"rebound":0.08}]}`는 컷 F8에 TXT 카트리지를 공개하고 F10에 착지시킨다. 거리 단위는 모델 공간에서 확인하고 `camera.position`과 `camera.target`은 glTF의 Y축을 위로 두는 좌표를 쓴다. 등장 프레임은 레이어 시작 기준이다.
+6. 배경, 3D 장면, 2D 전경, 화면 고정 제목 순으로 필요한 레이어를 배치한다. 같은 공간에서 서로 가려지는 물체는 한 GLB 장면 안에 둔다. 서체를 지정받으면 기존 컷의 `font`와 `fontAsset`을 재사용한다. 저장한 프로젝트를 다시 열어 소품의 첫 프레임과 착지 프레임을 확인한다.
+

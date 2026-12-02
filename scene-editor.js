@@ -21,6 +21,7 @@
     return {
       version: 1,
       fonts: (project.sceneFonts ?? []).map(font => font.name),
+      models: CutSceneModels.describe(project.sceneModels),
       clips,
       reference: reference ? { ...reference.info } : null,
       project: project.name,
@@ -66,7 +67,8 @@
       context.media.filter((m) => m.kind !== 'audio')
         .map((m) => m.id),
     );
-    return CutScene.validate(scene, ids, new Set(context.fonts));
+    const nodes = new Map(context.models.map(model => [model.name, new Set(model.nodes)]));
+    return CutScene.validate(scene, ids, new Set(context.fonts), nodes);
   }
   function effectFor(scene, id) {
     const trim = scene.trimIn ?? 0,
@@ -123,6 +125,8 @@
       apply:
         'apply(scene) → 새 장면 {id,start,end}. apply(scene, id) → 기존 장면 교체. 각 호출은 한 번의 실행 취소 단위.',
       get: 'get(id) → 현재 장면 JSON. 편집하려면 이 결과를 수정하고 같은 ID로 적용.',
+      importModel: 'await importModel(name,file) → GLB 2.0 파일과 텍스처를 프로젝트에 보관. context().models에서 별칭과 노드 이름 확인.',
+      modelSheet: 'await modelSheet(name) → ±Z, ±X와 양쪽 사선에서 본 모델 JPEG. 원본 이미지와 비교해 정면을 고르세요.',
       updateLayer:
         'updateLayer(sceneId, layerId, {text, ...}) → 해당 레이어 필드만 변경. 배열은 통째로 교체.',
       remove: 'remove(sceneId) → 선택 장면 삭제',
@@ -181,6 +185,40 @@
     const canvas = document.createElement('canvas');
     await renderPreview(scene, frame, id, canvas);
     return canvas.toDataURL('image/jpeg', 0.86);
+  }
+  async function modelSheet(name) {
+    const { project } = snapshot();
+    const model = CutSceneModels.describe(project.sceneModels).find(m => m.name === name);
+    if (!model) throw new Error('프로젝트 3D 모델을 찾을 수 없습니다 · ' + name);
+    const { min, max } = model.bounds;
+    const center = min.map((v, i) => (v + max[i]) / 2);
+    const radius = Math.hypot(...max.map((v, i) => v - min[i])) / 2;
+    const distance = radius / Math.sin(Math.PI / 9) * 1.1;
+    const view = document.createElement('canvas'), sheet = document.createElement('canvas');
+    view.width = 320;
+    view.height = 240;
+    sheet.width = 3 * view.width;
+    const rowHeight = view.height + 20;
+    sheet.height = 26 + 2 * rowHeight;
+    const ctx = sheet.getContext('2d');
+    ctx.fillStyle = '#111418';
+    ctx.fillRect(0, 0, sheet.width, sheet.height);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '16px sans-serif';
+    ctx.fillText(name, 8, 20);
+    const directions = [[0, 0, 1], [1, 0, 0], [1, .55, 1], [0, 0, -1], [-1, 0, 0], [-1, .55, -1]];
+    const labels = ['+Z', '+X', '+X / +Y / +Z', '−Z', '−X', '−X / +Y / −Z'];
+    for (const [i, dir] of directions.entries()) {
+      const position = center.map((v, axis) => v + distance * dir[axis] / Math.hypot(...dir));
+      const layers = [{ id: 'model', type: 'scene3d', model: name, camera: { position, target: center, fov: 40 } }];
+      const scene = { version: 1, name, fps: 30, startFrame: 0, frames: 1, layers };
+      const effect = effectFor(scene, '__inspect__');
+      await StudioRender.draw(view, { effects: [effect], sceneModels: project.sceneModels }, 0, new Map(), () => null);
+      const x = (i % 3) * view.width, y = 26 + Math.floor(i / 3) * rowHeight;
+      ctx.drawImage(view, x, y);
+      ctx.fillText(labels[i], x + 8, y + rowHeight - 4);
+    }
+    return sheet.toDataURL('image/jpeg', .86);
   }
   async function still(asset, seconds) {
     if (!asset?.width || !Number.isFinite(seconds) || seconds < 0 || seconds > asset.duration)
@@ -278,7 +316,8 @@
       '<canvas id="scenePreview" aria-label="합성 장면 미리보기"></canvas><label>미리보기 프레임 <output id="sceneTime"></output><input type="range" id="sceneFrame" min="0" step="1"></label>' +
       '<div class="scene-toolbar"><label>장면 이름<input id="sceneName" maxlength="120"></label><label>시작 프레임<input type="number" min="0" id="sceneStart"></label><label>장면 길이<input type="number" min="1" id="sceneLength"></label></div>' +
       '<label>레이어 (아래에서 위)<select id="sceneLayer"></select></label><div class="scene-toolbar"><button type="button" class="sub-btn" id="sceneLower">아래로</button><button type="button" class="sub-btn" id="sceneRaise">위로</button><label>레이어 소재 가져오기<input id="layerFiles" type="file" multiple accept="video/*,image/png,image/jpeg,image/webp"></label><label id="sceneMediaLabel">소재<select id="sceneMedia"></select></label></div>' +
-      '<div class="scene-toolbar"><label>추가할 레이어<select id="layerKind"><option value="text">글자</option><option value="rect">도형</option><option value="media">미디어</option><option value="group">그룹</option><option value="distortion">왜곡</option></select></label><button class="sub-btn" type="button" id="addLayer">레이어 추가</button><button class="sub-btn" type="button" id="deleteLayer">레이어 삭제</button></div>' +
+      '<div class="scene-toolbar"><label>3D 모델 가져오기<input id="sceneModelFile" type="file" accept=".glb,model/gltf-binary"></label><label id="sceneModelLabel">3D 모델<select id="sceneModel"></select></label></div>' +
+      '<div class="scene-toolbar"><label>추가할 레이어<select id="layerKind"><option value="text">글자</option><option value="rect">도형</option><option value="media">미디어</option><option value="scene3d">3D 모델</option><option value="group">그룹</option><option value="distortion">왜곡</option></select></label><button class="sub-btn" type="button" id="addLayer">레이어 추가</button><button class="sub-btn" type="button" id="deleteLayer">레이어 삭제</button></div>' +
       '<details><summary>레이어 위치와 타이밍</summary><div id="layerFields" class="scene-toolbar"></div></details>' +
       '<label id="sceneTextLabel">문구<textarea rows="2" id="sceneText"></textarea></label><details id="sceneJsonBox"><summary>AI 장면 JSON 편집 · 가져오기</summary>' +
       '<textarea id="sceneJson" rows="9" spellcheck="false" aria-label="AI 장면 JSON"></textarea><div class="scene-toolbar"><button class="sub-btn" type="button" id="sceneUseJson">JSON 미리보기</button><button class="sub-btn" type="button" id="sceneSaveJson">장면 JSON 저장</button><label>JSON 열기<input type="file" accept=".json,application/json" id="sceneImport"></label></div></details>' +
@@ -375,6 +414,8 @@
       $('sceneText').value = l.text ?? '';
       $('sceneMediaLabel').hidden = l.type !== 'media' && l.type !== 'rect';
       $('sceneMedia').value = l.assetId ?? '';
+      $('sceneModelLabel').hidden = l.type !== 'scene3d';
+      $('sceneModel').value = l.model ?? '';
       scrub.min = scene.trimIn ?? 0;
       scrub.max = (scene.trimOut ?? scene.frames) - 1;
       setJson();
@@ -404,6 +445,24 @@
           .map((m) => new Option(m.name, m.id)),
       );
     refreshMedia();
+    const refreshModels = () => $('sceneModel').replaceChildren(
+      ...sourceContext().models.map(({ name }) => new Option(name, name)));
+    refreshModels();
+    $('sceneModelFile').onchange = async ev => {
+      const file = ev.target.files[0];
+      if (!file) return;
+      ev.target.value = '';
+      try {
+        const name = CutSceneModels.importName(file.name, sourceContext().models);
+        await host.importModel(name, file);
+        if (!screen.isConnected) return;
+        refreshModels();
+        $('sceneModel').value = selection().layer.model ?? '';
+        $('layerKind').value = 'scene3d';
+        status.textContent = name + ' 모델을 가져왔습니다.';
+      } catch (e) { error(e); }
+    };
+    $('sceneModel').onchange = ev => edit((_, row) => { row.layer.model = ev.target.value; });
     $('layerFiles').onchange = async (ev) => {
       const files = Array.from(ev.target.files);
       if (!files.length) return;
@@ -486,6 +545,10 @@
         if (type === 'media') {
           layer.assetId = sourceContext().media.find((m) => m.kind !== 'audio')?.id;
           if (!layer.assetId) throw new Error('먼저 시각 소재를 가져오세요.');
+        }
+        if (type === 'scene3d') {
+          layer.model = sourceContext().models.at(-1)?.name;
+          if (!layer.model) throw new Error('먼저 GLB 모델을 가져오세요.');
         }
         const target = row.layer.type === 'group' ? row.layer.layers : row.siblings;
         target.splice(row.layer.type === 'group' ? target.length : target.indexOf(row.layer) + 1, 0, layer);
@@ -584,6 +647,8 @@
     window.CUTROOM_AI = Object.freeze({
       context: sourceContext,
       importFont: host.importFont,
+      importModel: host.importModel,
+      modelSheet,
       template,
       validate,
       apply,

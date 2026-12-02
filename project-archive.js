@@ -107,6 +107,7 @@
     const media = new Set();
     const imported = new Set();
     const fontNames = CutSceneFonts.validate(p.sceneFonts);
+    const modelNames = CutSceneModels.validate(p.sceneModels);
     for (const m of p.media) {
       unique(m);
       check(nonempty(m.name), '미디어 이름이 비어 있습니다.');
@@ -118,6 +119,10 @@
     for (const font of p.sceneFonts ?? []) {
       check(!media.has(font.id), '글꼴과 미디어 ID가 중복됩니다.');
       imported.add(font.id);
+    }
+    for (const model of p.sceneModels ?? []) {
+      check(!media.has(model.id), '3D 모델과 미디어 ID가 중복됩니다.');
+      imported.add(model.id);
     }
 
     function source(item, span) {
@@ -214,7 +219,7 @@
         );
       }
       if (effect.type === 'scene') {
-        CutScene.validate(effect.scene, media, fontNames);
+        CutScene.validate(effect.scene, media, fontNames, modelNames);
         check(optional(effect, 'sourceStart', validTime), '장면 시작 프레임이 잘못되었습니다.');
       }
       if (effect.type === 'split') source(effect, effect.end - effect.start);
@@ -247,6 +252,7 @@
     const snapshot = structuredClone(project);
     const imported = validateProject(snapshot);
     const fonts = new Map((snapshot.sceneFonts ?? []).map(font => [font.id, font]));
+    const models = new Map((snapshot.sceneModels ?? []).map(model => [model.id, model]));
     const entries = [];
     const originals = [];
     let offset = 0;
@@ -259,6 +265,8 @@
       check(Number.isSafeInteger(offset + blob.size), '백업 파일이 지원하는 크기를 초과합니다.');
       const font = fonts.get(id);
       if (font) await CutSceneFonts.stage(font.name, blob, font);
+      const model = models.get(id);
+      if (model) CutSceneModels.release(await CutSceneModels.stage(model.name, blob, model));
       entries.push({ id, offset, size: blob.size, type: blob.type, crc32: await checksum(blob) });
       originals.push(blob);
       offset += blob.size;
@@ -309,6 +317,7 @@
     check(record(manifest) && manifest.version === 1, '이 버전의 CUTROOM 백업을 열 수 없습니다.');
     const expected = validateProject(manifest.project);
     const fontRecords = new Map((manifest.project.sceneFonts ?? []).map(font => [font.id, font]));
+    const modelRecords = new Map((manifest.project.sceneModels ?? []).map(model => [model.id, model]));
     check(
       Array.isArray(manifest.files) && manifest.files.length === expected.size,
       '백업에서 원본 미디어 목록이 일치하지 않습니다.',
@@ -327,6 +336,8 @@
       const end = offset + entry.size;
       const font = fontRecords.get(entry.id);
       if (font) check(entry.size === font.size, '백업의 글꼴 원본 크기가 다릅니다.');
+      const model = modelRecords.get(entry.id);
+      if (model) check(entry.size === model.size, '백업의 GLB 원본 크기가 다릅니다.');
       check(
         Number.isSafeInteger(end) && end <= file.size - payload,
         '백업의 원본 미디어 위치 또는 크기가 올바르지 않습니다.',
@@ -352,7 +363,15 @@
     const fonts = [];
     for (const font of fontRecords.values())
       fonts.push(await CutSceneFonts.stage(font.name, files.get(font.id), font));
-    return { project: manifest.project, files, fonts };
+    const models = new Map();
+    try {
+      for (const model of modelRecords.values())
+        models.set(model.id, await CutSceneModels.stage(model.name, files.get(model.id), model));
+      return { project: manifest.project, files, fonts, models };
+    } catch (error) {
+      for (const staged of models.values()) CutSceneModels.release(staged);
+      throw error;
+    }
   }
 
   window.CutArchive = { pack, unpack };

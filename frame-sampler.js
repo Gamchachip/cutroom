@@ -105,6 +105,9 @@
         image: sheet.toDataURL('image/jpeg', 0.82),
       });
     }
+    for (const model of brief.models ?? []) {
+      images.push({ label: 'MODEL ' + model.name, image: await ai().modelSheet(model.name) });
+    }
     return images;
   }
   window.sampleProjectFrames = collect;

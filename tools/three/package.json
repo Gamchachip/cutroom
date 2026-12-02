@@ -1,0 +1,10 @@
+{
+  "private": true,
+  "scripts": {
+    "build": "esbuild entry.js --bundle --minify --format=iife --legal-comments=inline --outfile=../../vendor/three-glb.min.js"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.1",
+    "three": "0.187.0"
+  }
+}
